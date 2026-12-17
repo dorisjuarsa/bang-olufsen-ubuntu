@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Bang & Olufsen Audio Control — Native GTK4 + Libadwaita GUI for Ubuntu 24.04.
+"""Bang & Olufsen Audio Control v1.1 — Native GTK4 + Libadwaita GUI for Ubuntu 24.04.
 
-Controls the PipeWire True-Stereo DSP backend (`bo-dsp.service` & `bo-daemon.service`).
+Controls the PipeWire True-Stereo DSP backend (`bo-dsp.service` & `bo-daemon.service`):
+  - Exact Windows 11 True-Stereo Convolver (Music / Movie / Voice)
+  - Psychoacoustic Sub-Bass Harmonic Exciter (45-130 Hz -> 165-340 Hz)
+  - 3-Band Linkwitz-Riley Multiband Compressor + Loudness Boost + Peak Limiter
+  - Mid/Side Stereo Soundstage Widener + Bass/Clarity Fine-Tune
 Closing this window leaves the background DSP running seamlessly.
 """
 
@@ -22,7 +26,6 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
-PROFILES_DIR = REPO_ROOT / "ubuntu" / "profiles"
 RENDER_CFG = REPO_ROOT / "ubuntu" / "pipewire" / "render_config.py"
 DAEMON_PY = REPO_ROOT / "ubuntu" / "daemon" / "bo_daemon.py"
 CONFIG_DIR = pathlib.Path.home() / ".config" / "bang-olufsen-ubuntu"
@@ -34,6 +37,9 @@ DEFAULT_STATE = {
     "boost_db": 3.5,
     "bass_db": 0.0,
     "clarity_db": 0.0,
+    "subbass_pct": 35.0,
+    "width_pct": 115.0,
+    "multiband": True,
 }
 
 CUSTOM_CSS = """
@@ -49,7 +55,7 @@ window.bo-window {
     background-color: #1c1d22;
     border: 1px solid rgba(255, 255, 255, 0.07);
     border-radius: 16px;
-    padding: 16px;
+    padding: 14px 16px;
 }
 .bo-brand {
     font-size: 20px;
@@ -71,7 +77,7 @@ window.bo-window {
     background-color: rgba(212, 175, 106, 0.16);
     color: #f0d599;
     border-radius: 999px;
-    padding: 3px 10px;
+    padding: 2px 10px;
     font-size: 12px;
     font-weight: 700;
 }
@@ -106,7 +112,7 @@ button.bo-preset-btn {
     background-color: #23252c;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 12px;
-    padding: 12px 10px;
+    padding: 10px 8px;
     color: #d6d8e0;
 }
 button.bo-preset-btn:hover {
@@ -165,7 +171,6 @@ def save_state(st: dict) -> None:
 
 
 def query_live_status() -> tuple[str, str, str]:
-    """Returns (badge_text, css_class, footer_text)."""
     st = load_state()
     dsp_ok = run_out(["systemctl", "--user", "is-active", "bo-dsp.service"]) == "active"
     daemon_ok = run_out(["systemctl", "--user", "is-active", "bo-daemon.service"]) == "active"
@@ -206,8 +211,8 @@ def query_live_status() -> tuple[str, str, str]:
 class BoControlWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application) -> None:
         super().__init__(application=app, title="Bang & Olufsen Audio")
-        self.set_default_size(460, 620)
-        self.set_resizable(False)
+        self.set_default_size(480, 740)
+        self.set_resizable(True)
         self.add_css_class("bo-window")
 
         self.state = load_state()
@@ -222,15 +227,20 @@ class BoControlWindow(Adw.ApplicationWindow):
         header.set_title_widget(Gtk.Label(label=""))
         root.append(header)
 
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_vexpand(True)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         content.set_margin_start(20)
         content.set_margin_end(20)
         content.set_margin_top(2)
         content.set_margin_bottom(18)
-        root.append(content)
+        scroller.set_child(content)
+        root.append(scroller)
 
         # --- Hero Header Card ---
-        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         hero.add_css_class("bo-card")
 
         top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -239,7 +249,7 @@ class BoControlWindow(Adw.ApplicationWindow):
 
         brand = Gtk.Label(label="BANG & OLUFSEN", xalign=0)
         brand.add_css_class("bo-brand")
-        sub = Gtk.Label(label="HP Pavilion Aero 13 • PipeWire True-Stereo DSP", xalign=0)
+        sub = Gtk.Label(label="v1.1 • True-Stereo FIR + Multiband Dynamics + Sub-Bass", xalign=0)
         sub.add_css_class("bo-subtitle")
         title_box.append(brand)
         title_box.append(sub)
@@ -259,7 +269,7 @@ class BoControlWindow(Adw.ApplicationWindow):
         content.append(hero)
 
         # --- Sound Profile Card ---
-        preset_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        preset_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
         preset_card.add_css_class("bo-card")
         sec1 = Gtk.Label(label="SOUND PROFILE", xalign=0)
         sec1.add_css_class("bo-section-title")
@@ -268,15 +278,14 @@ class BoControlWindow(Adw.ApplicationWindow):
         preset_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         preset_row.set_homogeneous(True)
         self.preset_buttons: dict[str, Gtk.Button] = {}
-        presets_meta = [
+        for key, title, desc in [
             ("music", "Music", "Windows 11 Exact"),
             ("movie", "Movie", "Wide & Warm"),
             ("voice", "Voice", "Clear Vocals"),
-        ]
-        for key, title, desc in presets_meta:
+        ]:
             btn = Gtk.Button()
             btn.add_css_class("bo-preset-btn")
-            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             vbox.set_halign(Gtk.Align.CENTER)
             l1 = Gtk.Label(label=title)
             l1.add_css_class("bo-preset-name")
@@ -292,80 +301,112 @@ class BoControlWindow(Adw.ApplicationWindow):
         preset_card.append(preset_row)
         content.append(preset_card)
 
-        # --- Loudness Boost Card ---
-        boost_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        boost_card.add_css_class("bo-card")
+        # --- Power, Sub-Bass & Stereo Soundstage Card ---
+        enh_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        enh_card.add_css_class("bo-card")
 
-        boost_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        sec2 = Gtk.Label(label="LOUDNESS & VOLUME BOOST", xalign=0)
+        enh_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sec2 = Gtk.Label(label="POWER, SUB-BASS & SOUNDSTAGE", xalign=0)
         sec2.add_css_class("bo-section-title")
         sec2.set_hexpand(True)
-        self.boost_val_lbl = Gtk.Label(label=f"{self.state['boost_db']:+.1f} dB")
-        self.boost_val_lbl.add_css_class("bo-value-pill")
-        boost_hdr.append(sec2)
-        boost_hdr.append(self.boost_val_lbl)
-        boost_card.append(boost_hdr)
-
-        boost_hint = Gtk.Label(
-            label="Memperkuat keluaran speaker secara aman dengan Stereo Peak Limiter anti-pecah",
-            xalign=0,
-            wrap=True,
-        )
-        boost_hint.add_css_class("bo-subtitle")
-        boost_card.append(boost_hint)
-
-        self.boost_scale = self._make_scale(0.0, 10.0, 0.5, float(self.state["boost_db"]))
-        self.boost_scale.add_mark(0.0, Gtk.PositionType.BOTTOM, "0 dB")
-        self.boost_scale.add_mark(3.5, Gtk.PositionType.BOTTOM, "Rec")
-        self.boost_scale.add_mark(7.0, Gtk.PositionType.BOTTOM, "+7 dB")
-        self.boost_scale.add_mark(10.0, Gtk.PositionType.BOTTOM, "Max")
-        self.boost_scale.connect("value-changed", self._on_slider_changed, "boost_db", self.boost_val_lbl)
-        boost_card.append(self.boost_scale)
-        content.append(boost_card)
-
-        # --- Tone Fine-Tune Card ---
-        tone_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        tone_card.add_css_class("bo-card")
-
-        tone_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        sec3 = Gtk.Label(label="TONE FINE-TUNE", xalign=0)
-        sec3.add_css_class("bo-section-title")
-        sec3.set_hexpand(True)
         reset_btn = Gtk.Button(label="Reset Default")
         reset_btn.add_css_class("flat")
         reset_btn.connect("clicked", self._on_reset_clicked)
-        tone_hdr.append(sec3)
-        tone_hdr.append(reset_btn)
-        tone_card.append(tone_hdr)
+        enh_hdr.append(sec2)
+        enh_hdr.append(reset_btn)
+        enh_card.append(enh_hdr)
 
-        # Bass slider
-        bass_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        bass_lbl = Gtk.Label(label="Bass Warmth (240 Hz)", xalign=0)
-        bass_lbl.set_hexpand(True)
-        self.bass_val_lbl = Gtk.Label(label=f"{self.state['bass_db']:+.1f} dB")
-        self.bass_val_lbl.add_css_class("bo-value-pill")
-        bass_row.append(bass_lbl)
-        bass_row.append(self.bass_val_lbl)
-        tone_card.append(bass_row)
+        # Loudness Boost
+        self.boost_val_lbl, self.boost_scale = self._add_slider(
+            enh_card,
+            "Loudness & Volume Boost",
+            0.0,
+            10.0,
+            0.5,
+            float(self.state["boost_db"]),
+            "boost_db",
+            lambda v: f"{v:+.1f} dB",
+            step_snap=0.5,
+        )
 
-        self.bass_scale = self._make_scale(-4.0, 5.0, 0.5, float(self.state["bass_db"]))
-        self.bass_scale.connect("value-changed", self._on_slider_changed, "bass_db", self.bass_val_lbl)
-        tone_card.append(self.bass_scale)
+        # Psychoacoustic Sub-Bass Harmonics
+        self.sub_val_lbl, self.sub_scale = self._add_slider(
+            enh_card,
+            "Psychoacoustic Sub-Bass (45–130 Hz → Warm Harmonics)",
+            0.0,
+            100.0,
+            5.0,
+            float(self.state["subbass_pct"]),
+            "subbass_pct",
+            lambda v: f"{v:.0f}%",
+            step_snap=5.0,
+        )
 
-        # Clarity slider
-        clar_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        clar_lbl = Gtk.Label(label="Crystal Clarity (7.5 kHz)", xalign=0)
-        clar_lbl.set_hexpand(True)
-        self.clar_val_lbl = Gtk.Label(label=f"{self.state['clarity_db']:+.1f} dB")
-        self.clar_val_lbl.add_css_class("bo-value-pill")
-        clar_row.append(clar_lbl)
-        clar_row.append(self.clar_val_lbl)
-        tone_card.append(clar_row)
+        # Stereo Soundstage Width
+        self.wid_val_lbl, self.wid_scale = self._add_slider(
+            enh_card,
+            "Stereo Soundstage Width (Mid/High >300 Hz)",
+            80.0,
+            150.0,
+            5.0,
+            float(self.state["width_pct"]),
+            "width_pct",
+            lambda v: f"{v:.0f}%",
+            step_snap=5.0,
+        )
 
-        self.clar_scale = self._make_scale(-4.0, 5.0, 0.5, float(self.state["clarity_db"]))
-        self.clar_scale.connect("value-changed", self._on_slider_changed, "clarity_db", self.clar_val_lbl)
-        tone_card.append(self.clar_scale)
+        # 3-Band Multiband Dynamics Toggle
+        mb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        mb_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        mb_text.set_hexpand(True)
+        mb_title = Gtk.Label(label="3-Band Multiband Dynamics", xalign=0)
+        mb_sub = Gtk.Label(
+            label="Pisahkan kompresi Low/Mid/High agar vokal tetap jernih saat bass kencang",
+            xalign=0,
+            wrap=True,
+        )
+        mb_sub.add_css_class("bo-subtitle")
+        mb_text.append(mb_title)
+        mb_text.append(mb_sub)
+        self.mb_switch = Gtk.Switch()
+        self.mb_switch.set_valign(Gtk.Align.CENTER)
+        self.mb_switch.set_active(bool(self.state.get("multiband", True)))
+        self.mb_switch.connect("state-set", self._on_multiband_toggled)
+        mb_row.append(mb_text)
+        mb_row.append(self.mb_switch)
+        enh_card.append(mb_row)
 
+        content.append(enh_card)
+
+        # --- Tone Fine-Tune Card ---
+        tone_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        tone_card.add_css_class("bo-card")
+        sec3 = Gtk.Label(label="TONE FINE-TUNE", xalign=0)
+        sec3.add_css_class("bo-section-title")
+        tone_card.append(sec3)
+
+        self.bass_val_lbl, self.bass_scale = self._add_slider(
+            tone_card,
+            "Bass Warmth (240 Hz)",
+            -4.0,
+            5.0,
+            0.5,
+            float(self.state["bass_db"]),
+            "bass_db",
+            lambda v: f"{v:+.1f} dB",
+            step_snap=0.5,
+        )
+        self.clar_val_lbl, self.clar_scale = self._add_slider(
+            tone_card,
+            "Crystal Clarity (7.5 kHz)",
+            -4.0,
+            5.0,
+            0.5,
+            float(self.state["clarity_db"]),
+            "clarity_db",
+            lambda v: f"{v:+.1f} dB",
+            step_snap=0.5,
+        )
         content.append(tone_card)
 
         # --- Footer ---
@@ -378,13 +419,24 @@ class BoControlWindow(Adw.ApplicationWindow):
         self._refresh_status_async()
         GLib.timeout_add(1800, self._poll_status)
 
-    def _make_scale(self, low: float, high: float, step: float, val: float) -> Gtk.Scale:
-        adj = Gtk.Adjustment(value=val, lower=low, upper=high, step_increment=step, page_increment=1.0)
+    def _add_slider(self, parent, label_txt, low, high, step, val, key, fmt_fn, step_snap):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        lbl = Gtk.Label(label=label_txt, xalign=0)
+        lbl.set_hexpand(True)
+        pill = Gtk.Label(label=fmt_fn(val))
+        pill.add_css_class("bo-value-pill")
+        row.append(lbl)
+        row.append(pill)
+        parent.append(row)
+
+        adj = Gtk.Adjustment(value=val, lower=low, upper=high, step_increment=step, page_increment=step * 2)
         sc = Gtk.Scale(orientation=Gtk.Orientation.HORIZONTAL, adjustment=adj)
         sc.set_digits(1)
         sc.set_draw_value(False)
         sc.set_hexpand(True)
-        return sc
+        sc.connect("value-changed", self._on_slider_changed, key, pill, fmt_fn, step_snap)
+        parent.append(sc)
+        return pill, sc
 
     def _sync_preset_buttons(self) -> None:
         cur = self.state.get("preset", "music")
@@ -401,6 +453,13 @@ class BoControlWindow(Adw.ApplicationWindow):
         self._apply_backend_async(restart_dsp=False)
         return False
 
+    def _on_multiband_toggled(self, _sw: Gtk.Switch, active: bool) -> bool:
+        if self._updating_ui:
+            return False
+        self.state["multiband"] = bool(active)
+        self._apply_backend_async(restart_dsp=True)
+        return False
+
     def _on_preset_clicked(self, _btn: Gtk.Button, preset: str) -> None:
         self.state["preset"] = preset
         self.state["enabled"] = True
@@ -410,12 +469,12 @@ class BoControlWindow(Adw.ApplicationWindow):
         self._sync_preset_buttons()
         self._apply_backend_async(restart_dsp=True)
 
-    def _on_slider_changed(self, scale: Gtk.Scale, key: str, lbl: Gtk.Label) -> None:
-        val = round(scale.get_value() * 2.0) / 2.0
-        lbl.set_label(f"{val:+.1f} dB")
+    def _on_slider_changed(self, scale, key, lbl, fmt_fn, step_snap) -> None:
+        val = round(scale.get_value() / step_snap) * step_snap
+        lbl.set_label(fmt_fn(val))
         if self._updating_ui:
             return
-        self.state[key] = val
+        self.state[key] = round(val, 2)
         if self._debounce_id is not None:
             GLib.source_remove(self._debounce_id)
         self._debounce_id = GLib.timeout_add(260, self._flush_slider_apply)
@@ -427,13 +486,23 @@ class BoControlWindow(Adw.ApplicationWindow):
 
     def _on_reset_clicked(self, _btn: Gtk.Button) -> None:
         self._updating_ui = True
-        self.state["boost_db"] = 3.5
-        self.state["bass_db"] = 0.0
-        self.state["clarity_db"] = 0.0
+        self.state.update({
+            "boost_db": 3.5,
+            "subbass_pct": 35.0,
+            "width_pct": 115.0,
+            "multiband": True,
+            "bass_db": 0.0,
+            "clarity_db": 0.0,
+        })
         self.boost_scale.set_value(3.5)
+        self.sub_scale.set_value(35.0)
+        self.wid_scale.set_value(115.0)
+        self.mb_switch.set_active(True)
         self.bass_scale.set_value(0.0)
         self.clar_scale.set_value(0.0)
         self.boost_val_lbl.set_label("+3.5 dB")
+        self.sub_val_lbl.set_label("35%")
+        self.wid_val_lbl.set_label("115%")
         self.bass_val_lbl.set_label("+0.0 dB")
         self.clar_val_lbl.set_label("+0.0 dB")
         self._updating_ui = False
@@ -458,6 +527,12 @@ class BoControlWindow(Adw.ApplicationWindow):
                             str(snap["bass_db"]),
                             "--clarity",
                             str(snap["clarity_db"]),
+                            "--subbass",
+                            str(snap["subbass_pct"]),
+                            "--width",
+                            str(snap["width_pct"]),
+                            "--multiband",
+                            "1" if snap.get("multiband", True) else "0",
                         ],
                         stdout=subprocess.DEVNULL,
                         stderr=subprocess.DEVNULL,

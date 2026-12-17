@@ -31,7 +31,16 @@ mkdir -p "$CONFIG_DIR" "$SYSTEMD_DIR" "$LOCAL_BIN" "$APP_DIR" "$ICON_DIR"
 python3 - <<PY
 import json, pathlib
 p = pathlib.Path("$CONFIG_DIR/state.json")
-st = {"enabled": True, "preset": "music", "boost_db": 3.5, "bass_db": 0.0, "clarity_db": 0.0}
+st = {
+    "enabled": True,
+    "preset": "music",
+    "boost_db": 3.5,
+    "bass_db": 0.0,
+    "clarity_db": 0.0,
+    "subbass_pct": 35.0,
+    "width_pct": 115.0,
+    "multiband": True,
+}
 if p.exists():
     try:
         st.update(json.loads(p.read_text()))
@@ -40,13 +49,22 @@ if p.exists():
 p.write_text(json.dumps(st, indent=2) + "\n")
 PY
 
-read -r PRESET BOOST BASS CLARITY < <(python3 -c "
+read -r PRESET BOOST BASS CLARITY SUBBASS WIDTH MB < <(python3 -c "
 import json, pathlib
 st = json.loads(pathlib.Path('$CONFIG_DIR/state.json').read_text())
-print(st.get('preset','music'), st.get('boost_db',3.5), st.get('bass_db',0.0), st.get('clarity_db',0.0))
+print(
+    st.get('preset','music'),
+    st.get('boost_db',3.5),
+    st.get('bass_db',0.0),
+    st.get('clarity_db',0.0),
+    st.get('subbass_pct',35.0),
+    st.get('width_pct',115.0),
+    1 if st.get('multiband',True) else 0,
+)
 ")
 python3 "$SCRIPT_DIR/pipewire/render_config.py" \
-  --preset "$PRESET" --boost "$BOOST" --bass "$BASS" --clarity "$CLARITY"
+  --preset "$PRESET" --boost "$BOOST" --bass "$BASS" --clarity "$CLARITY" \
+  --subbass "$SUBBASS" --width "$WIDTH" --multiband "$MB"
 
 # 4. Install systemd --user services (auto-start on every reboot!)
 echo "[3/6] Installing systemd user services (auto-start on reboot)..."

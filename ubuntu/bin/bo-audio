@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bo-audio — CLI control for Bang & Olufsen Audio DSP on Ubuntu (PipeWire)."""
+"""bo-audio — CLI control for Bang & Olufsen Audio DSP v1.1 on Ubuntu (PipeWire)."""
 
 from __future__ import annotations
 
@@ -25,6 +25,9 @@ DEFAULT_STATE = {
     "boost_db": 3.5,
     "bass_db": 0.0,
     "clarity_db": 0.0,
+    "subbass_pct": 35.0,
+    "width_pct": 115.0,
+    "multiband": True,
 }
 
 
@@ -71,6 +74,12 @@ def apply_and_reconcile(st: dict, restart_dsp: bool = False) -> None:
                 str(st.get("bass_db", 0.0)),
                 "--clarity",
                 str(st.get("clarity_db", 0.0)),
+                "--subbass",
+                str(st.get("subbass_pct", 35.0)),
+                "--width",
+                str(st.get("width_pct", 115.0)),
+                "--multiband",
+                "1" if st.get("multiband", True) else "0",
             ],
             check=True,
         )
@@ -109,14 +118,20 @@ def cmd_status() -> None:
         live_mode = f"BYPASS ({default_sink})"
 
     print("============================================================")
-    print("  Bang & Olufsen Audio Control for Ubuntu (PipeWire)")
+    print("  Bang & Olufsen Audio Control v1.1 for Ubuntu (PipeWire)")
     print("============================================================")
     print(f"  Mode         : {live_mode}")
     print(f"  DSP Enabled  : {'ON' if st['enabled'] else 'OFF'}")
     print(f"  Preset       : {st['preset']}  (available: {', '.join(available_presets())})")
     print(
-        f"  Tone & Boost : Boost {st.get('boost_db', 3.5):+.1f} dB | "
-        f"Bass {st.get('bass_db', 0.0):+.1f} dB | Clarity {st.get('clarity_db', 0.0):+.1f} dB"
+        f"  Enhancers    : Boost {st.get('boost_db', 3.5):+.1f} dB | "
+        f"SubBass {st.get('subbass_pct', 35.0):.0f}% | "
+        f"Width {st.get('width_pct', 115.0):.0f}% | "
+        f"Multiband {'ON' if st.get('multiband', True) else 'OFF'}"
+    )
+    print(
+        f"  Tone EQ      : Bass {st.get('bass_db', 0.0):+.1f} dB | "
+        f"Clarity {st.get('clarity_db', 0.0):+.1f} dB"
     )
     print(f"  Default Sink : {default_sink}")
     print(f"  Speaker Port : {hw_port}")
@@ -134,9 +149,12 @@ Commands:
   on / off / toggle       Enable, disable, or toggle DSP (instant A/B)
   preset <name>           Switch preset (music | movie | voice)
   boost <0..10>           Set Loudness Boost in dB (default: 3.5)
+  subbass <0..100>        Set Psychoacoustic Sub-Bass Harmonics % (default: 35)
+  width <80..150>         Set Stereo Soundstage Width % (default: 115)
+  multiband <on|off>      Toggle 3-Band Multiband Dynamics (default: on)
   bass <-4..5>            Set Bass Warmth fine-tune in dB (default: 0.0)
   clarity <-4..5>         Set Crystal Clarity fine-tune in dB (default: 0.0)
-  reset                   Reset Boost/Bass/Clarity to defaults
+  reset                   Reset all enhancers & tone to defaults
   import <capture_dir>    Import a Windows BO-Capture-* folder and rebuild profiles
 """
     )
@@ -179,26 +197,40 @@ def main() -> None:
         apply_and_reconcile(st, restart_dsp=True)
         print(f"[OK] Switched to preset '{preset}'")
     elif cmd == "boost" and len(sys.argv) >= 3:
-        val = max(0.0, min(10.0, float(sys.argv[2])))
-        st["boost_db"] = round(val, 1)
+        st["boost_db"] = round(max(0.0, min(10.0, float(sys.argv[2]))), 1)
         apply_and_reconcile(st, restart_dsp=True)
         print(f"[OK] Loudness Boost set to {st['boost_db']:+.1f} dB")
+    elif cmd == "subbass" and len(sys.argv) >= 3:
+        st["subbass_pct"] = round(max(0.0, min(100.0, float(sys.argv[2]))), 0)
+        apply_and_reconcile(st, restart_dsp=True)
+        print(f"[OK] Psychoacoustic Sub-Bass set to {st['subbass_pct']:.0f}%")
+    elif cmd == "width" and len(sys.argv) >= 3:
+        st["width_pct"] = round(max(80.0, min(150.0, float(sys.argv[2]))), 0)
+        apply_and_reconcile(st, restart_dsp=True)
+        print(f"[OK] Stereo Soundstage Width set to {st['width_pct']:.0f}%")
+    elif cmd == "multiband" and len(sys.argv) >= 3:
+        st["multiband"] = sys.argv[2].lower() in ("1", "on", "true", "yes")
+        apply_and_reconcile(st, restart_dsp=True)
+        print(f"[OK] 3-Band Multiband Dynamics {'ON' if st['multiband'] else 'OFF'}")
     elif cmd == "bass" and len(sys.argv) >= 3:
-        val = max(-4.0, min(5.0, float(sys.argv[2])))
-        st["bass_db"] = round(val, 1)
+        st["bass_db"] = round(max(-4.0, min(5.0, float(sys.argv[2]))), 1)
         apply_and_reconcile(st, restart_dsp=True)
         print(f"[OK] Bass Warmth set to {st['bass_db']:+.1f} dB")
     elif cmd == "clarity" and len(sys.argv) >= 3:
-        val = max(-4.0, min(5.0, float(sys.argv[2])))
-        st["clarity_db"] = round(val, 1)
+        st["clarity_db"] = round(max(-4.0, min(5.0, float(sys.argv[2]))), 1)
         apply_and_reconcile(st, restart_dsp=True)
         print(f"[OK] Crystal Clarity set to {st['clarity_db']:+.1f} dB")
     elif cmd == "reset":
-        st["boost_db"] = 3.5
-        st["bass_db"] = 0.0
-        st["clarity_db"] = 0.0
+        st.update({
+            "boost_db": 3.5,
+            "bass_db": 0.0,
+            "clarity_db": 0.0,
+            "subbass_pct": 35.0,
+            "width_pct": 115.0,
+            "multiband": True,
+        })
         apply_and_reconcile(st, restart_dsp=True)
-        print("[OK] Reset tone & boost to recommended defaults (+3.5 dB boost, 0 dB bass/clarity)")
+        print("[OK] Reset all enhancers & tone to v1.1 recommended defaults")
     elif cmd == "import":
         if len(sys.argv) < 3:
             print("Usage: bo-audio import <path/to/BO-Capture-...>")
