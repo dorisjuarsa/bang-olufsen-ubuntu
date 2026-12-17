@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""bo-audio — CLI control for Bang & Olufsen Audio DSP on Ubuntu (PipeWire)."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import subprocess
+import sys
+import time
+
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+PROFILES_DIR = REPO_ROOT / "ubuntu" / "profiles"
+RENDER_CFG = REPO_ROOT / "ubuntu" / "pipewire" / "render_config.py"
+BUILD_PROFILE = REPO_ROOT / "ubuntu" / "analyzer" / "build_profile.py"
+DAEMON_PY = REPO_ROOT / "ubuntu" / "daemon" / "bo_daemon.py"
+GUI_PY = REPO_ROOT / "ubuntu" / "ui" / "bo_control.py"
+CONFIG_DIR = pathlib.Path.home() / ".config" / "bang-olufsen-ubuntu"
+STATE_FILE = CONFIG_DIR / "state.json"
+
+DEFAULT_STATE = {
+    "enabled": True,
+    "preset": "music",
+    "boost_db": 3.5,
+    "bass_db": 0.0,
+    "clarity_db": 0.0,
+}
+
+
+def run_out(cmd: list[str]) -> str:
+    try:
+        return subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL).strip()
+    except Exception:
+        return ""
+
+
+def load_state() -> dict:
+    st = dict(DEFAULT_STATE)
+    if STATE_FILE.exists():
+        try:
+            st.update(json.loads(STATE_FILE.read_text()))
+        except Exception:
+            pass
+    return st
+
+
+def save_state(st: dict) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(st, indent=2) + "\n")
+
+
+def available_presets() -> list[str]:
+    if not PROFILES_DIR.exists():
+        return []
+    return sorted(p.name for p in PROFILES_DIR.iterdir() if p.is_dir() and (p / "ir_4ch.wav").exists())
+
+
+def apply_and_reconcile(st: dict, restart_dsp: bool = False) -> None:
+    save_state(st)
+    if restart_dsp:
+        subprocess.run(
+            [
+                sys.executable,
+                str(RENDER_CFG),
+                "--preset",
+                str(st["preset"]),
+                "--boost",
+                str(st.get("boost_db", 3.5)),
+                "--bass",
+                str(st.get("bass_db", 0.0)),
+                "--clarity",
+                str(st.get("clarity_db", 0.0)),
+            ],
+            check=True,
+        )
+        subprocess.run(["systemctl", "--user", "restart", "bo-dsp.service"], check=False)
+        time.sleep(0.35)
+    subprocess.run([sys.executable, str(DAEMON_PY), "--once"], check=False)
+
+
+def cmd_status() -> None:
+    st = load_state()
+    dsp_state = run_out(["systemctl", "--user", "is-active", "bo-dsp.service"]) or "inactive"
+    daemon_state = run_out(["systemctl", "--user", "is-active", "bo-daemon.service"]) or "inactive"
+    default_sink = run_out(["pactl", "get-default-sink"])
+
+    sinks_raw = run_out(["pactl", "list", "sinks"])
+    hw_port = "unknown"
+    in_hw = False
+    for line in sinks_raw.splitlines():
+        s = line.strip()
+        if s.startswith("Name:"):
+            name = s.split(":", 1)[1].strip()
+            in_hw = name.startswith("alsa_output.pci-") and "hdmi" not in name.lower()
+        elif in_hw and s.startswith("Active Port:"):
+            hw_port = s.split(":", 1)[1].strip()
+            break
+
+    if default_sink == "bang_olufsen_sink":
+        live_mode = "ACTIVE (Bang & Olufsen DSP Engaged)"
+    elif default_sink.startswith("bluez_output."):
+        live_mode = "AUTO-BYPASS (Bluetooth Audio)"
+    elif "headphone" in hw_port.lower():
+        live_mode = "AUTO-BYPASS (Headphones 3.5mm)"
+    elif not st["enabled"]:
+        live_mode = "OFF (Manual Bypass)"
+    else:
+        live_mode = f"BYPASS ({default_sink})"
+
+    print("============================================================")
+    print("  Bang & Olufsen Audio Control for Ubuntu (PipeWire)")
+    print("============================================================")
+    print(f"  Mode         : {live_mode}")
+    print(f"  DSP Enabled  : {'ON' if st['enabled'] else 'OFF'}")
+    print(f"  Preset       : {st['preset']}  (available: {', '.join(available_presets())})")
+    print(
+        f"  Tone & Boost : Boost {st.get('boost_db', 3.5):+.1f} dB | "
+        f"Bass {st.get('bass_db', 0.0):+.1f} dB | Clarity {st.get('clarity_db', 0.0):+.1f} dB"
+    )
+    print(f"  Default Sink : {default_sink}")
+    print(f"  Speaker Port : {hw_port}")
+    print(f"  Services     : bo-dsp={dsp_state}, bo-daemon={daemon_state}")
+    print("============================================================")
+
+
+def usage() -> None:
+    print(
+        """Usage: bo-audio <command>
+
+Commands:
+  status                  Show current Bang & Olufsen DSP status & routing
+  gui                     Launch Bang & Olufsen Audio Control desktop GUI
+  on / off / toggle       Enable, disable, or toggle DSP (instant A/B)
+  preset <name>           Switch preset (music | movie | voice)
+  boost <0..10>           Set Loudness Boost in dB (default: 3.5)
+  bass <-4..5>            Set Bass Warmth fine-tune in dB (default: 0.0)
+  clarity <-4..5>         Set Crystal Clarity fine-tune in dB (default: 0.0)
+  reset                   Reset Boost/Bass/Clarity to defaults
+  import <capture_dir>    Import a Windows BO-Capture-* folder and rebuild profiles
+"""
+    )
+
+
+def main() -> None:
+    if len(sys.argv) < 2:
+        cmd_status()
+        return
+
+    cmd = sys.argv[1].lower()
+    st = load_state()
+
+    if cmd == "status":
+        cmd_status()
+    elif cmd == "gui":
+        subprocess.Popen([sys.executable, str(GUI_PY)], start_new_session=True)
+    elif cmd == "on":
+        st["enabled"] = True
+        apply_and_reconcile(st, restart_dsp=False)
+        print(f"[OK] Bang & Olufsen DSP ON (preset: {st['preset']}, boost: {st.get('boost_db', 3.5):+.1f} dB)")
+    elif cmd == "off":
+        st["enabled"] = False
+        apply_and_reconcile(st, restart_dsp=False)
+        print("[OK] Bang & Olufsen DSP OFF (hardware bypass)")
+    elif cmd == "toggle":
+        st["enabled"] = not st["enabled"]
+        apply_and_reconcile(st, restart_dsp=False)
+        print(f"[OK] Bang & Olufsen DSP {'ON' if st['enabled'] else 'OFF'}")
+    elif cmd == "preset":
+        if len(sys.argv) < 3:
+            print(f"Available presets: {', '.join(available_presets())}")
+            sys.exit(1)
+        preset = sys.argv[2].lower()
+        if preset not in available_presets():
+            print(f"[ERROR] Preset '{preset}' tidak ditemukan. Pilihan: {', '.join(available_presets())}")
+            sys.exit(1)
+        st["preset"] = preset
+        st["enabled"] = True
+        apply_and_reconcile(st, restart_dsp=True)
+        print(f"[OK] Switched to preset '{preset}'")
+    elif cmd == "boost" and len(sys.argv) >= 3:
+        val = max(0.0, min(10.0, float(sys.argv[2])))
+        st["boost_db"] = round(val, 1)
+        apply_and_reconcile(st, restart_dsp=True)
+        print(f"[OK] Loudness Boost set to {st['boost_db']:+.1f} dB")
+    elif cmd == "bass" and len(sys.argv) >= 3:
+        val = max(-4.0, min(5.0, float(sys.argv[2])))
+        st["bass_db"] = round(val, 1)
+        apply_and_reconcile(st, restart_dsp=True)
+        print(f"[OK] Bass Warmth set to {st['bass_db']:+.1f} dB")
+    elif cmd == "clarity" and len(sys.argv) >= 3:
+        val = max(-4.0, min(5.0, float(sys.argv[2])))
+        st["clarity_db"] = round(val, 1)
+        apply_and_reconcile(st, restart_dsp=True)
+        print(f"[OK] Crystal Clarity set to {st['clarity_db']:+.1f} dB")
+    elif cmd == "reset":
+        st["boost_db"] = 3.5
+        st["bass_db"] = 0.0
+        st["clarity_db"] = 0.0
+        apply_and_reconcile(st, restart_dsp=True)
+        print("[OK] Reset tone & boost to recommended defaults (+3.5 dB boost, 0 dB bass/clarity)")
+    elif cmd == "import":
+        if len(sys.argv) < 3:
+            print("Usage: bo-audio import <path/to/BO-Capture-...>")
+            sys.exit(1)
+        subprocess.run([sys.executable, str(BUILD_PROFILE), sys.argv[2]], check=True)
+        apply_and_reconcile(st, restart_dsp=True)
+        print("[OK] Profiles imported and PipeWire DSP reloaded.")
+    elif cmd in ("-h", "--help", "help"):
+        usage()
+    else:
+        print(f"Unknown command: {cmd}\n")
+        usage()
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,29 @@
+# Local raw captures & proprietary Windows driver dumps (NEVER commit to Git)
+ubuntu/captures/*
+!ubuntu/captures/.gitkeep
+*.dll
+*.sys
+*.cat
+*.PNF
+*.bin
+*.dat
+*.mdat
+
+# Build artifacts
+windows/build/
+windows/dist/*.exe
+ubuntu/pipewire/*.so
+*.o
+*.obj
+*.pdb
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo

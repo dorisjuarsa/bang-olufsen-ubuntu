@@ -1,0 +1,35 @@
+{
+  "name": "movie",
+  "source": "derived_from_music_exact",
+  "description": "Derived from exact Zurg Music speaker correction + cinema bass warmth & wider stereo",
+  "system_model": "HP Pavilion Aero Laptop 13-be2xxx",
+  "sample_rate": 48000,
+  "ir_frames": 2048,
+  "causal_pre_delay_samples": 256,
+  "causal_latency_ms": 5.33,
+  "frequency_response_db": {
+    "50Hz": -36.36,
+    "80Hz": -20.08,
+    "125Hz": -3.2,
+    "160Hz": 4.43,
+    "200Hz": 7.39,
+    "250Hz": 7.98,
+    "315Hz": 8.27,
+    "400Hz": 5.35,
+    "630Hz": -4.26,
+    "800Hz": -6.56,
+    "1000Hz": -5.84,
+    "1600Hz": 0.12,
+    "2500Hz": 1.42,
+    "4000Hz": 0.54,
+    "6300Hz": 4.81,
+    "8000Hz": 7.86,
+    "12500Hz": 8.71,
+    "16000Hz": 8.57
+  },
+  "limiter": {
+    "ceiling_db": -1.0,
+    "threshold_db": -2.5,
+    "release_ms": 60.0
+  }
+}

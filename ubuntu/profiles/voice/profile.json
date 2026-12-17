@@ -1,0 +1,35 @@
+{
+  "name": "voice",
+  "source": "derived_from_music_exact",
+  "description": "Derived from exact Zurg Music speaker correction + focused vocal clarity for calls/podcasts",
+  "system_model": "HP Pavilion Aero Laptop 13-be2xxx",
+  "sample_rate": 48000,
+  "ir_frames": 2048,
+  "causal_pre_delay_samples": 256,
+  "causal_latency_ms": 5.33,
+  "frequency_response_db": {
+    "50Hz": -36.42,
+    "80Hz": -20.45,
+    "125Hz": -5.84,
+    "160Hz": -0.03,
+    "200Hz": 2.03,
+    "250Hz": 3.21,
+    "315Hz": 5.09,
+    "400Hz": 3.73,
+    "630Hz": -4.02,
+    "800Hz": -5.36,
+    "1000Hz": -3.98,
+    "1600Hz": 1.55,
+    "2500Hz": 3.01,
+    "4000Hz": 0.38,
+    "6300Hz": 2.78,
+    "8000Hz": 5.43,
+    "12500Hz": 7.39,
+    "16000Hz": 8.01
+  },
+  "limiter": {
+    "ceiling_db": -1.0,
+    "threshold_db": -2.5,
+    "release_ms": 60.0
+  }
+}

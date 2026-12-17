@@ -1,0 +1,44 @@
+{
+  "name": "music",
+  "source": "windows_wasapi_loopback_exact",
+  "system_model": "HP Pavilion Aero Laptop 13-be2xxx",
+  "sample_rate": 48000,
+  "ir_frames": 2048,
+  "causal_pre_delay_samples": 256,
+  "causal_latency_ms": 5.33,
+  "fit_error_db": {
+    "LL": -38.93,
+    "LR": -46.72,
+    "RL": -46.72,
+    "RR": -38.93
+  },
+  "frequency_response_db": {
+    "50Hz": -36.43,
+    "80Hz": -20.19,
+    "125Hz": -4.24,
+    "160Hz": 2.66,
+    "200Hz": 5.43,
+    "250Hz": 6.53,
+    "315Hz": 7.57,
+    "400Hz": 5.13,
+    "630Hz": -3.99,
+    "800Hz": -5.83,
+    "1000Hz": -4.86,
+    "1600Hz": 0.26,
+    "2500Hz": 0.33,
+    "4000Hz": -0.74,
+    "6300Hz": 4.01,
+    "8000Hz": 6.89,
+    "12500Hz": 8.01,
+    "16000Hz": 8.24
+  },
+  "dynamics": {
+    "measured_peak_linear": 0.7459,
+    "measured_peak_db": -2.55
+  },
+  "limiter": {
+    "ceiling_db": -1.0,
+    "threshold_db": -2.5,
+    "release_ms": 60.0
+  }
+}
