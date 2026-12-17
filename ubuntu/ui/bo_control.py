@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 """Bang & Olufsen Audio Control v1.1 — Native GTK4 + Libadwaita GUI for Ubuntu 24.04.
 
-Controls the PipeWire True-Stereo DSP backend (`bo-dsp.service` & `bo-daemon.service`):
-  - Exact Windows 11 True-Stereo Convolver (Music / Movie / Voice)
-  - Psychoacoustic Sub-Bass Harmonic Exciter (45-130 Hz -> 165-340 Hz)
-  - 3-Band Linkwitz-Riley Multiband Compressor + Loudness Boost + Peak Limiter
-  - Mid/Side Stereo Soundstage Widener + Bass/Clarity Fine-Tune
+Controls the PipeWire True-Stereo DSP backend (`bo-dsp.service` & `bo-daemon.service`).
+Features effortless 1-click Sound Profiles + Default B&O / Pure Windows 11 buttons,
+with optional collapsible Advanced Manual Tuning sliders.
 Closing this window leaves the background DSP running seamlessly.
 """
 
@@ -31,16 +29,47 @@ DAEMON_PY = REPO_ROOT / "ubuntu" / "daemon" / "bo_daemon.py"
 CONFIG_DIR = pathlib.Path.home() / ".config" / "bang-olufsen-ubuntu"
 STATE_FILE = CONFIG_DIR / "state.json"
 
-DEFAULT_STATE = {
-    "enabled": True,
+PRESET_DEFAULTS = {
+    "music": {
+        "preset": "music",
+        "boost_db": 4.0,
+        "subbass_pct": 35.0,
+        "width_pct": 115.0,
+        "multiband": True,
+        "bass_db": 0.0,
+        "clarity_db": 0.0,
+    },
+    "movie": {
+        "preset": "movie",
+        "boost_db": 5.0,
+        "subbass_pct": 50.0,
+        "width_pct": 130.0,
+        "multiband": True,
+        "bass_db": 1.0,
+        "clarity_db": 0.5,
+    },
+    "voice": {
+        "preset": "voice",
+        "boost_db": 4.5,
+        "subbass_pct": 0.0,
+        "width_pct": 100.0,
+        "multiband": True,
+        "bass_db": -1.0,
+        "clarity_db": 1.5,
+    },
+}
+
+PURE_WIN11_DEFAULT = {
     "preset": "music",
-    "boost_db": 3.5,
+    "boost_db": 0.0,
+    "subbass_pct": 0.0,
+    "width_pct": 100.0,
+    "multiband": False,
     "bass_db": 0.0,
     "clarity_db": 0.0,
-    "subbass_pct": 35.0,
-    "width_pct": 115.0,
-    "multiband": True,
 }
+
+DEFAULT_STATE = {"enabled": True, **PRESET_DEFAULTS["music"]}
 
 CUSTOM_CSS = """
 window.bo-window {
@@ -112,7 +141,7 @@ button.bo-preset-btn {
     background-color: #23252c;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 12px;
-    padding: 10px 8px;
+    padding: 12px 8px;
     color: #d6d8e0;
 }
 button.bo-preset-btn:hover {
@@ -122,6 +151,28 @@ button.bo-preset-btn.bo-preset-active {
     background-color: rgba(212, 175, 106, 0.18);
     border: 1px solid #d4af6a;
     color: #f7e4b9;
+}
+button.bo-default-btn {
+    background-color: #d4af6a;
+    color: #141417;
+    font-weight: 700;
+    border-radius: 10px;
+    padding: 9px 14px;
+    border: none;
+}
+button.bo-default-btn:hover {
+    background-color: #e4c27f;
+}
+button.bo-secondary-btn {
+    background-color: #252730;
+    color: #e2e4ec;
+    font-weight: 600;
+    border-radius: 10px;
+    padding: 9px 14px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+}
+button.bo-secondary-btn:hover {
+    background-color: #2f323d;
 }
 .bo-preset-name {
     font-size: 14px;
@@ -211,7 +262,7 @@ def query_live_status() -> tuple[str, str, str]:
 class BoControlWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application) -> None:
         super().__init__(application=app, title="Bang & Olufsen Audio")
-        self.set_default_size(480, 740)
+        self.set_default_size(470, 560)
         self.set_resizable(True)
         self.add_css_class("bo-window")
 
@@ -249,7 +300,7 @@ class BoControlWindow(Adw.ApplicationWindow):
 
         brand = Gtk.Label(label="BANG & OLUFSEN", xalign=0)
         brand.add_css_class("bo-brand")
-        sub = Gtk.Label(label="v1.1 • True-Stereo FIR + Multiband Dynamics + Sub-Bass", xalign=0)
+        sub = Gtk.Label(label="HP Pavilion Aero 13 • PipeWire True-Stereo DSP v1.1", xalign=0)
         sub.add_css_class("bo-subtitle")
         title_box.append(brand)
         title_box.append(sub)
@@ -268,10 +319,10 @@ class BoControlWindow(Adw.ApplicationWindow):
         hero.append(self.status_badge)
         content.append(hero)
 
-        # --- Sound Profile Card ---
-        preset_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        # --- One-Click Sound Profiles & Default Buttons ---
+        preset_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         preset_card.add_css_class("bo-card")
-        sec1 = Gtk.Label(label="SOUND PROFILE", xalign=0)
+        sec1 = Gtk.Label(label="PILIH PROFIL SUARA (OTOMATIS)", xalign=0)
         sec1.add_css_class("bo-section-title")
         preset_card.append(sec1)
 
@@ -279,9 +330,9 @@ class BoControlWindow(Adw.ApplicationWindow):
         preset_row.set_homogeneous(True)
         self.preset_buttons: dict[str, Gtk.Button] = {}
         for key, title, desc in [
-            ("music", "Music", "Windows 11 Exact"),
-            ("movie", "Movie", "Wide & Warm"),
-            ("voice", "Voice", "Clear Vocals"),
+            ("music", "Music", "Seimbang & Jernih"),
+            ("movie", "Movie", "Sinematik & Luas"),
+            ("voice", "Voice", "Vokal Fokus"),
         ]:
             btn = Gtk.Button()
             btn.add_css_class("bo-preset-btn")
@@ -297,28 +348,41 @@ class BoControlWindow(Adw.ApplicationWindow):
             btn.connect("clicked", self._on_preset_clicked, key)
             self.preset_buttons[key] = btn
             preset_row.append(btn)
-
         preset_card.append(preset_row)
+
+        # Prominent 1-Click Default Buttons
+        quick_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        quick_row.set_homogeneous(True)
+
+        default_btn = Gtk.Button(label="↺ Default B&O (Optimal)")
+        default_btn.add_css_class("bo-default-btn")
+        default_btn.connect("clicked", self._on_default_bo_clicked)
+        quick_row.append(default_btn)
+
+        pure_btn = Gtk.Button(label="Windows 11 Pure (Flat)")
+        pure_btn.add_css_class("bo-secondary-btn")
+        pure_btn.connect("clicked", self._on_pure_win11_clicked)
+        quick_row.append(pure_btn)
+
+        preset_card.append(quick_row)
+
+        self.summary_lbl = Gtk.Label(label="", xalign=0, wrap=True)
+        self.summary_lbl.add_css_class("bo-subtitle")
+        preset_card.append(self.summary_lbl)
         content.append(preset_card)
 
-        # --- Power, Sub-Bass & Stereo Soundstage Card ---
-        enh_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        enh_card.add_css_class("bo-card")
+        # --- Collapsible Manual Tuning (Optional) ---
+        adv_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        adv_card.add_css_class("bo-card")
 
-        enh_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        sec2 = Gtk.Label(label="POWER, SUB-BASS & SOUNDSTAGE", xalign=0)
-        sec2.add_css_class("bo-section-title")
-        sec2.set_hexpand(True)
-        reset_btn = Gtk.Button(label="Reset Default")
-        reset_btn.add_css_class("flat")
-        reset_btn.connect("clicked", self._on_reset_clicked)
-        enh_hdr.append(sec2)
-        enh_hdr.append(reset_btn)
-        enh_card.append(enh_hdr)
+        expander = Gtk.Expander(label="Manual Tuning (Opsional)")
+        expander.set_expanded(False)
 
-        # Loudness Boost
+        adv_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        adv_box.set_margin_top(10)
+
         self.boost_val_lbl, self.boost_scale = self._add_slider(
-            enh_card,
+            adv_box,
             "Loudness & Volume Boost",
             0.0,
             10.0,
@@ -328,11 +392,9 @@ class BoControlWindow(Adw.ApplicationWindow):
             lambda v: f"{v:+.1f} dB",
             step_snap=0.5,
         )
-
-        # Psychoacoustic Sub-Bass Harmonics
         self.sub_val_lbl, self.sub_scale = self._add_slider(
-            enh_card,
-            "Psychoacoustic Sub-Bass (45–130 Hz → Warm Harmonics)",
+            adv_box,
+            "Psychoacoustic Sub-Bass (Warm Harmonics)",
             0.0,
             100.0,
             5.0,
@@ -341,11 +403,9 @@ class BoControlWindow(Adw.ApplicationWindow):
             lambda v: f"{v:.0f}%",
             step_snap=5.0,
         )
-
-        # Stereo Soundstage Width
         self.wid_val_lbl, self.wid_scale = self._add_slider(
-            enh_card,
-            "Stereo Soundstage Width (Mid/High >300 Hz)",
+            adv_box,
+            "Stereo Soundstage Width (>300 Hz)",
             80.0,
             150.0,
             5.0,
@@ -354,14 +414,35 @@ class BoControlWindow(Adw.ApplicationWindow):
             lambda v: f"{v:.0f}%",
             step_snap=5.0,
         )
+        self.bass_val_lbl, self.bass_scale = self._add_slider(
+            adv_box,
+            "Bass Warmth (240 Hz)",
+            -4.0,
+            5.0,
+            0.5,
+            float(self.state["bass_db"]),
+            "bass_db",
+            lambda v: f"{v:+.1f} dB",
+            step_snap=0.5,
+        )
+        self.clar_val_lbl, self.clar_scale = self._add_slider(
+            adv_box,
+            "Crystal Clarity (7.5 kHz)",
+            -4.0,
+            5.0,
+            0.5,
+            float(self.state["clarity_db"]),
+            "clarity_db",
+            lambda v: f"{v:+.1f} dB",
+            step_snap=0.5,
+        )
 
-        # 3-Band Multiband Dynamics Toggle
         mb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         mb_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         mb_text.set_hexpand(True)
         mb_title = Gtk.Label(label="3-Band Multiband Dynamics", xalign=0)
         mb_sub = Gtk.Label(
-            label="Pisahkan kompresi Low/Mid/High agar vokal tetap jernih saat bass kencang",
+            label="Jaga vokal tetap jernih & bebas pumping saat bass kencang",
             xalign=0,
             wrap=True,
         )
@@ -374,40 +455,11 @@ class BoControlWindow(Adw.ApplicationWindow):
         self.mb_switch.connect("state-set", self._on_multiband_toggled)
         mb_row.append(mb_text)
         mb_row.append(self.mb_switch)
-        enh_card.append(mb_row)
+        adv_box.append(mb_row)
 
-        content.append(enh_card)
-
-        # --- Tone Fine-Tune Card ---
-        tone_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
-        tone_card.add_css_class("bo-card")
-        sec3 = Gtk.Label(label="TONE FINE-TUNE", xalign=0)
-        sec3.add_css_class("bo-section-title")
-        tone_card.append(sec3)
-
-        self.bass_val_lbl, self.bass_scale = self._add_slider(
-            tone_card,
-            "Bass Warmth (240 Hz)",
-            -4.0,
-            5.0,
-            0.5,
-            float(self.state["bass_db"]),
-            "bass_db",
-            lambda v: f"{v:+.1f} dB",
-            step_snap=0.5,
-        )
-        self.clar_val_lbl, self.clar_scale = self._add_slider(
-            tone_card,
-            "Crystal Clarity (7.5 kHz)",
-            -4.0,
-            5.0,
-            0.5,
-            float(self.state["clarity_db"]),
-            "clarity_db",
-            lambda v: f"{v:+.1f} dB",
-            step_snap=0.5,
-        )
-        content.append(tone_card)
+        expander.set_child(adv_box)
+        adv_card.append(expander)
+        content.append(adv_card)
 
         # --- Footer ---
         self.footer_lbl = Gtk.Label(label="", xalign=0.5, wrap=True)
@@ -415,7 +467,7 @@ class BoControlWindow(Adw.ApplicationWindow):
         content.append(self.footer_lbl)
 
         self.set_content(root)
-        self._sync_preset_buttons()
+        self._sync_ui_from_state()
         self._refresh_status_async()
         GLib.timeout_add(1800, self._poll_status)
 
@@ -438,13 +490,36 @@ class BoControlWindow(Adw.ApplicationWindow):
         parent.append(sc)
         return pill, sc
 
-    def _sync_preset_buttons(self) -> None:
+    def _sync_ui_from_state(self) -> None:
+        self._updating_ui = True
+        self.power_switch.set_active(bool(self.state["enabled"]))
+        self.boost_scale.set_value(float(self.state["boost_db"]))
+        self.sub_scale.set_value(float(self.state["subbass_pct"]))
+        self.wid_scale.set_value(float(self.state["width_pct"]))
+        self.bass_scale.set_value(float(self.state["bass_db"]))
+        self.clar_scale.set_value(float(self.state["clarity_db"]))
+        self.mb_switch.set_active(bool(self.state.get("multiband", True)))
+
+        self.boost_val_lbl.set_label(f"{float(self.state['boost_db']):+.1f} dB")
+        self.sub_val_lbl.set_label(f"{float(self.state['subbass_pct']):.0f}%")
+        self.wid_val_lbl.set_label(f"{float(self.state['width_pct']):.0f}%")
+        self.bass_val_lbl.set_label(f"{float(self.state['bass_db']):+.1f} dB")
+        self.clar_val_lbl.set_label(f"{float(self.state['clarity_db']):+.1f} dB")
+
         cur = self.state.get("preset", "music")
         for key, btn in self.preset_buttons.items():
             if key == cur:
                 btn.add_css_class("bo-preset-active")
             else:
                 btn.remove_css_class("bo-preset-active")
+
+        mb_txt = "ON" if self.state.get("multiband", True) else "OFF"
+        self.summary_lbl.set_label(
+            f"Aktif: Boost {float(self.state['boost_db']):+.1f} dB  •  "
+            f"Sub-Bass {float(self.state['subbass_pct']):.0f}%  •  "
+            f"Width {float(self.state['width_pct']):.0f}%  •  Multiband {mb_txt}"
+        )
+        self._updating_ui = False
 
     def _on_power_toggled(self, _sw: Gtk.Switch, active: bool) -> bool:
         if self._updating_ui:
@@ -457,16 +532,26 @@ class BoControlWindow(Adw.ApplicationWindow):
         if self._updating_ui:
             return False
         self.state["multiband"] = bool(active)
+        self._sync_ui_from_state()
         self._apply_backend_async(restart_dsp=True)
         return False
 
     def _on_preset_clicked(self, _btn: Gtk.Button, preset: str) -> None:
-        self.state["preset"] = preset
+        self.state.update(PRESET_DEFAULTS.get(preset, PRESET_DEFAULTS["music"]))
         self.state["enabled"] = True
-        self._updating_ui = True
-        self.power_switch.set_active(True)
-        self._updating_ui = False
-        self._sync_preset_buttons()
+        self._sync_ui_from_state()
+        self._apply_backend_async(restart_dsp=True)
+
+    def _on_default_bo_clicked(self, _btn: Gtk.Button) -> None:
+        self.state.update(PRESET_DEFAULTS["music"])
+        self.state["enabled"] = True
+        self._sync_ui_from_state()
+        self._apply_backend_async(restart_dsp=True)
+
+    def _on_pure_win11_clicked(self, _btn: Gtk.Button) -> None:
+        self.state.update(PURE_WIN11_DEFAULT)
+        self.state["enabled"] = True
+        self._sync_ui_from_state()
         self._apply_backend_async(restart_dsp=True)
 
     def _on_slider_changed(self, scale, key, lbl, fmt_fn, step_snap) -> None:
@@ -475,6 +560,12 @@ class BoControlWindow(Adw.ApplicationWindow):
         if self._updating_ui:
             return
         self.state[key] = round(val, 2)
+        mb_txt = "ON" if self.state.get("multiband", True) else "OFF"
+        self.summary_lbl.set_label(
+            f"Custom: Boost {float(self.state['boost_db']):+.1f} dB  •  "
+            f"Sub-Bass {float(self.state['subbass_pct']):.0f}%  •  "
+            f"Width {float(self.state['width_pct']):.0f}%  •  Multiband {mb_txt}"
+        )
         if self._debounce_id is not None:
             GLib.source_remove(self._debounce_id)
         self._debounce_id = GLib.timeout_add(260, self._flush_slider_apply)
@@ -483,30 +574,6 @@ class BoControlWindow(Adw.ApplicationWindow):
         self._debounce_id = None
         self._apply_backend_async(restart_dsp=True)
         return False
-
-    def _on_reset_clicked(self, _btn: Gtk.Button) -> None:
-        self._updating_ui = True
-        self.state.update({
-            "boost_db": 3.5,
-            "subbass_pct": 35.0,
-            "width_pct": 115.0,
-            "multiband": True,
-            "bass_db": 0.0,
-            "clarity_db": 0.0,
-        })
-        self.boost_scale.set_value(3.5)
-        self.sub_scale.set_value(35.0)
-        self.wid_scale.set_value(115.0)
-        self.mb_switch.set_active(True)
-        self.bass_scale.set_value(0.0)
-        self.clar_scale.set_value(0.0)
-        self.boost_val_lbl.set_label("+3.5 dB")
-        self.sub_val_lbl.set_label("35%")
-        self.wid_val_lbl.set_label("115%")
-        self.bass_val_lbl.set_label("+0.0 dB")
-        self.clar_val_lbl.set_label("+0.0 dB")
-        self._updating_ui = False
-        self._apply_backend_async(restart_dsp=True)
 
     def _apply_backend_async(self, restart_dsp: bool) -> None:
         snap = dict(self.state)

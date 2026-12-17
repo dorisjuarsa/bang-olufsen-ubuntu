@@ -22,12 +22,18 @@ STATE_FILE = CONFIG_DIR / "state.json"
 DEFAULT_STATE = {
     "enabled": True,
     "preset": "music",
-    "boost_db": 3.5,
+    "boost_db": 4.0,
     "bass_db": 0.0,
     "clarity_db": 0.0,
     "subbass_pct": 35.0,
     "width_pct": 115.0,
     "multiband": True,
+}
+
+PRESET_DEFAULTS = {
+    "music": {"boost_db": 4.0, "subbass_pct": 35.0, "width_pct": 115.0, "multiband": True, "bass_db": 0.0, "clarity_db": 0.0},
+    "movie": {"boost_db": 5.0, "subbass_pct": 50.0, "width_pct": 130.0, "multiband": True, "bass_db": 1.0, "clarity_db": 0.5},
+    "voice": {"boost_db": 4.5, "subbass_pct": 0.0, "width_pct": 100.0, "multiband": True, "bass_db": -1.0, "clarity_db": 1.5},
 }
 
 
@@ -193,9 +199,29 @@ def main() -> None:
             print(f"[ERROR] Preset '{preset}' tidak ditemukan. Pilihan: {', '.join(available_presets())}")
             sys.exit(1)
         st["preset"] = preset
+        st.update(PRESET_DEFAULTS.get(preset, {}))
         st["enabled"] = True
         apply_and_reconcile(st, restart_dsp=True)
-        print(f"[OK] Switched to preset '{preset}'")
+        print(f"[OK] Switched to preset '{preset}' (optimal auto-tuning applied)")
+    elif cmd in ("default", "reset"):
+        st["preset"] = "music"
+        st.update(PRESET_DEFAULTS["music"])
+        st["enabled"] = True
+        apply_and_reconcile(st, restart_dsp=True)
+        print("[OK] Restored Default B&O (Optimal) tuning")
+    elif cmd == "pure":
+        st.update({
+            "enabled": True,
+            "preset": "music",
+            "boost_db": 0.0,
+            "subbass_pct": 0.0,
+            "width_pct": 100.0,
+            "multiband": False,
+            "bass_db": 0.0,
+            "clarity_db": 0.0,
+        })
+        apply_and_reconcile(st, restart_dsp=True)
+        print("[OK] Applied Windows 11 Pure (Flat 1:1 B&O calibration)")
     elif cmd == "boost" and len(sys.argv) >= 3:
         st["boost_db"] = round(max(0.0, min(10.0, float(sys.argv[2]))), 1)
         apply_and_reconcile(st, restart_dsp=True)
@@ -220,17 +246,6 @@ def main() -> None:
         st["clarity_db"] = round(max(-4.0, min(5.0, float(sys.argv[2]))), 1)
         apply_and_reconcile(st, restart_dsp=True)
         print(f"[OK] Crystal Clarity set to {st['clarity_db']:+.1f} dB")
-    elif cmd == "reset":
-        st.update({
-            "boost_db": 3.5,
-            "bass_db": 0.0,
-            "clarity_db": 0.0,
-            "subbass_pct": 35.0,
-            "width_pct": 115.0,
-            "multiband": True,
-        })
-        apply_and_reconcile(st, restart_dsp=True)
-        print("[OK] Reset all enhancers & tone to v1.1 recommended defaults")
     elif cmd == "import":
         if len(sys.argv) < 3:
             print("Usage: bo-audio import <path/to/BO-Capture-...>")
