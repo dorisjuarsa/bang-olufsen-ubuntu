@@ -278,17 +278,17 @@ class BoControlWindow(Adw.ApplicationWindow):
         header.set_title_widget(Gtk.Label(label=""))
         root.append(header)
 
-        scroller = Gtk.ScrolledWindow()
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_vexpand(True)
+        self.scroller = Gtk.ScrolledWindow()
+        self.scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.scroller.set_vexpand(True)
 
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         content.set_margin_start(20)
         content.set_margin_end(20)
         content.set_margin_top(2)
         content.set_margin_bottom(18)
-        scroller.set_child(content)
-        root.append(scroller)
+        self.scroller.set_child(content)
+        root.append(self.scroller)
 
         # --- Hero Header Card ---
         hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -354,15 +354,15 @@ class BoControlWindow(Adw.ApplicationWindow):
         quick_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         quick_row.set_homogeneous(True)
 
-        default_btn = Gtk.Button(label="↺ Default B&O (Optimal)")
-        default_btn.add_css_class("bo-default-btn")
-        default_btn.connect("clicked", self._on_default_bo_clicked)
-        quick_row.append(default_btn)
+        self.default_btn = Gtk.Button(label="↺ Default B&O (Optimal)")
+        self.default_btn.add_css_class("bo-secondary-btn")
+        self.default_btn.connect("clicked", self._on_default_bo_clicked)
+        quick_row.append(self.default_btn)
 
-        pure_btn = Gtk.Button(label="Windows 11 Pure (Flat)")
-        pure_btn.add_css_class("bo-secondary-btn")
-        pure_btn.connect("clicked", self._on_pure_win11_clicked)
-        quick_row.append(pure_btn)
+        self.pure_btn = Gtk.Button(label="Windows 11 Pure (Flat)")
+        self.pure_btn.add_css_class("bo-secondary-btn")
+        self.pure_btn.connect("clicked", self._on_pure_win11_clicked)
+        quick_row.append(self.pure_btn)
 
         preset_card.append(quick_row)
 
@@ -487,8 +487,48 @@ class BoControlWindow(Adw.ApplicationWindow):
         sc.set_draw_value(False)
         sc.set_hexpand(True)
         sc.connect("value-changed", self._on_slider_changed, key, pill, fmt_fn, step_snap)
+
+        # Prevent accidental mouse-wheel edits on sliders while preserving window scroll
+        scroll_ctrl = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.BOTH_AXES)
+        scroll_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        scroll_ctrl.connect("scroll", self._on_scale_scroll_blocked)
+        sc.add_controller(scroll_ctrl)
+
         parent.append(sc)
         return pill, sc
+
+    def _on_scale_scroll_blocked(self, _ctrl, _dx: float, dy: float) -> bool:
+        vadj = self.scroller.get_vadjustment()
+        if vadj is not None:
+            step = vadj.get_step_increment() or 36.0
+            new_val = max(
+                vadj.get_lower(),
+                min(vadj.get_upper() - vadj.get_page_size(), vadj.get_value() + dy * step),
+            )
+            vadj.set_value(new_val)
+        return True
+
+    def _matches_profile(self, target: dict) -> bool:
+        for k, v in target.items():
+            cur = self.state.get(k)
+            if isinstance(v, float):
+                if cur is None or abs(float(cur) - v) > 0.05:
+                    return False
+            elif cur != v:
+                return False
+        return True
+
+    def _update_mode_buttons(self) -> None:
+        is_default = self._matches_profile(PRESET_DEFAULTS["music"])
+        is_pure = self._matches_profile(PURE_WIN11_DEFAULT)
+
+        for btn, active in ((self.default_btn, is_default), (self.pure_btn, is_pure)):
+            if active:
+                btn.remove_css_class("bo-secondary-btn")
+                btn.add_css_class("bo-default-btn")
+            else:
+                btn.remove_css_class("bo-default-btn")
+                btn.add_css_class("bo-secondary-btn")
 
     def _sync_ui_from_state(self) -> None:
         self._updating_ui = True
@@ -513,9 +553,16 @@ class BoControlWindow(Adw.ApplicationWindow):
             else:
                 btn.remove_css_class("bo-preset-active")
 
+        self._update_mode_buttons()
+
         mb_txt = "ON" if self.state.get("multiband", True) else "OFF"
+        mode_tag = (
+            "Default B&O" if self._matches_profile(PRESET_DEFAULTS["music"])
+            else "Windows 11 Pure" if self._matches_profile(PURE_WIN11_DEFAULT)
+            else f"{cur.capitalize()}"
+        )
         self.summary_lbl.set_label(
-            f"Aktif: Boost {float(self.state['boost_db']):+.1f} dB  •  "
+            f"{mode_tag}: Boost {float(self.state['boost_db']):+.1f} dB  •  "
             f"Sub-Bass {float(self.state['subbass_pct']):.0f}%  •  "
             f"Width {float(self.state['width_pct']):.0f}%  •  Multiband {mb_txt}"
         )
@@ -560,6 +607,7 @@ class BoControlWindow(Adw.ApplicationWindow):
         if self._updating_ui:
             return
         self.state[key] = round(val, 2)
+        self._update_mode_buttons()
         mb_txt = "ON" if self.state.get("multiband", True) else "OFF"
         self.summary_lbl.set_label(
             f"Custom: Boost {float(self.state['boost_db']):+.1f} dB  •  "
